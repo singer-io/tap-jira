@@ -33,6 +33,22 @@ class TestLocalizedRequests(unittest.TestCase):
 
 
 class TestUsersSync(unittest.TestCase):
+    def test_users_without_primary_key_are_emitted_without_deduplication(self):
+        for pk_field in ("accountId", "key"):
+            with self.subTest(pk_field=pk_field):
+                missing = {"displayName": "Missing"}
+                null = {pk_field: None, "displayName": "Null"}
+                valid = {pk_field: "1"}
+                page = [missing, null, valid, missing, null, valid]
+                with patch("tap_jira.streams.Context") as context, \
+                     patch("tap_jira.streams.Paginator.pages", return_value=[page]):
+                    context.config = {"groups": "users"}
+                    stream = Users("users", [pk_field], "FULL_TABLE")
+                    with patch.object(stream, "write_page") as write_page:
+                        stream.sync()
+
+                write_page.assert_called_once_with([missing, null, valid, missing, null])
+
     def test_unique_users_across_groups_and_pages(self):
         for pk_field in ("accountId", "key"):
             for custom_groups in (False, True):

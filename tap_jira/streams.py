@@ -329,7 +329,11 @@ class Users(Stream):
                                         params=params):
                     unique_users = []
                     for user in page:
-                        user_key = tuple(user[field] for field in self.pk_fields)
+                        user_key = tuple(user.get(field) for field in self.pk_fields)
+                        if any(value is None for value in user_key):
+                            LOGGER.warning("User record missing a primary key value; emitting without deduplication")
+                            unique_users.append(user)
+                            continue
                         if user_key not in seen_user_keys:
                             seen_user_keys.add(user_key)
                             unique_users.append(user)

@@ -1,8 +1,9 @@
 from unittest import mock
 from unittest.mock import Mock
 from tap_jira.http import Client
-from tap_jira.streams import ALL_STREAMS
+from tap_jira.streams import ALL_STREAMS, Stream, Users
 from tap_jira.context import Context
+from singer.catalog import Catalog
 import tap_jira
 import unittest
 import requests
@@ -123,6 +124,35 @@ class TestPkSwitchingForUserStream(unittest.TestCase):
 
 
 class TestSavedCatalogPrimaryKeys(unittest.TestCase):
+    def test_missing_user_keys_and_unrelated_catalog_keys_do_not_override_defaults(self):
+        for keys in ({}, {"key_properties": None}, {"key_properties": []}):
+            with self.subTest(keys=keys):
+                users = Users("users", ["accountId"], "FULL_TABLE")
+                resolutions = Stream("resolutions", ["id"], "FULL_TABLE")
+                entry = {
+                    "stream": "users", "tap_stream_id": "users",
+                    "schema": {"type": "object", "properties": {}},
+                    "metadata": [], **keys,
+                }
+                other_entry = {
+                    "stream": "resolutions", "tap_stream_id": "resolutions",
+                    "schema": {"type": "object", "properties": {}},
+                    "metadata": [], "key_properties": ["other"],
+                }
+                catalog = Catalog.from_dict({"streams": [entry, other_entry]})
+                with mock.patch.object(tap_jira.streams_, "ALL_STREAMS", [users, resolutions]), \
+                     mock.patch.object(tap_jira.streams_, "validate_dependencies"), \
+                     mock.patch.multiple(Context, catalog=catalog, stream_map={}, state={}), \
+                     mock.patch.object(Context, "is_selected", return_value=False), \
+                     mock.patch("singer.write_state"), \
+                     mock.patch("singer.write_schema") as write_schema:
+                    tap_jira.sync()
+
+                self.assertEqual(users.pk_fields, ["accountId"])
+                self.assertEqual(resolutions.pk_fields, ["id"])
+                self.assertEqual([call.args[2] for call in write_schema.call_args_list],
+                                 [["accountId"], ["id"]])
+
     def test_saved_catalog_keys_used_for_schema_and_user_sync(self):
         users_stream = next(stream for stream in ALL_STREAMS if stream.tap_stream_id == "users")
         for pk_field in ("key", "accountId"):

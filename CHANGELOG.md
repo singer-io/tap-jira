@@ -2,7 +2,8 @@
 
 ## [v2.9.1]
   * Deduplicate users across groups and pages within each sync using the existing primary key.
-  * Initialize runtime primary keys from the loaded catalog so saved on-prem catalogs sync key-only users correctly. [#142](https://github.com/singer-io/tap-jira/pull/142)
+  * Initialize the users primary key from the loaded catalog so saved on-prem catalogs sync key-only users correctly. For existing on-prem catalogs specifying `key`, the emitted schema changes from `accountId` to `key`; depending on the target, this may require table recreation or other migration. [#142](https://github.com/singer-io/tap-jira/pull/142)
+  * User record counts may decrease when duplicates exist across groups; existing duplicate target rows are not automatically removed.
 
 ## [v2.9.0]
   * Add `groups` and `group_users` streams. [#140](https://github.com/singer-io/tap-jira/pull/140)
