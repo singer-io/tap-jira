@@ -176,6 +176,14 @@ def sync():
     # data for the second stream, but the second stream hasn't output its
     # schema yet
     for stream in streams_.ALL_STREAMS:
+        if stream.tap_stream_id == "users":
+            catalog_entry = Context.get_catalog_entry(stream.tap_stream_id)
+            if catalog_entry is not None:
+                if catalog_entry.key_properties:
+                    stream.pk_fields = list(catalog_entry.key_properties)
+                else:
+                    LOGGER.warning("Users catalog has no key properties; keeping existing primary key %s",
+                                   stream.pk_fields)
         output_schema(stream)
 
     for stream in streams_.ALL_STREAMS:
