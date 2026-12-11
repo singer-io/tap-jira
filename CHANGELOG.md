@@ -1,5 +1,9 @@
 # Changelog
 
+## [v2.10.0]
+  * Exclude 403-forbidden streams from discovery instead of failing [#141](https://github.com/singer-io/tap-jira/pull/141)
+  * Add unit tests for discovery access checks.
+
 ## [v2.9.1]
   * Deduplicate users across groups and pages within each sync using the existing primary key.
   * Initialize the users primary key from the loaded catalog so saved on-prem catalogs sync key-only users correctly. For existing on-prem catalogs specifying `key`, the emitted schema changes from `accountId` to `key`; depending on the target, this may require table recreation or other migration. [#142](https://github.com/singer-io/tap-jira/pull/142)
