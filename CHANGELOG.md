@@ -1,5 +1,8 @@
 # Changelog
 
+## [v2.10.1]
+  * Fix sync failures for streams excluded from the catalog. SCHEMA messages are now emitted only for streams present in the catalog, including when discovery excludes 403-forbidden or cloud-only streams on on-prem instances. [#143](https://github.com/singer-io/tap-jira/pull/143)
+
 ## [v2.10.0]
   * Exclude 403-forbidden streams from discovery instead of failing [#141](https://github.com/singer-io/tap-jira/pull/141)
   * Add unit tests for discovery access checks.
