@@ -30,7 +30,12 @@ class TestMainSyncLoop(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def run_sync(self, fake_streams):
-        with mock.patch("tap_jira.streams_.ALL_STREAMS", fake_streams):
+        # `sync()` only emits a SCHEMA for streams present in the catalog
+        catalog = SimpleNamespace(streams=[
+            SimpleNamespace(tap_stream_id=s.tap_stream_id, key_properties=["id"])
+            for s in fake_streams])
+        with mock.patch.multiple(tap_jira.Context, catalog=catalog, stream_map={}), \
+             mock.patch("tap_jira.streams_.ALL_STREAMS", fake_streams):
             tap_jira.sync()
 
     def test_forbidden_stream_is_skipped_and_others_continue(self, *_mocks):

@@ -9,13 +9,19 @@ from datetime import datetime
 class TestLocalizedRequests(unittest.TestCase):
     def setUp(self):
         self.tzname = 'Europe/Volgograd'
-        Context.update_start_date_bookmark = Mock(return_value=datetime(2018,12,12,1,2,3, tzinfo=pytz.UTC))
-        Context.retrieve_timezone = Mock(return_value=self.tzname)
-        Context.bookmark = Mock()
-        Context.set_bookmark = Mock()
-        Context.is_selected = Mock()
-        IssuesPaginator.pages = Mock(return_value=[])
-        Context.client = Mock()
+        # Patched with cleanup: assigning to the real classes leaks into every later test
+        for target, name, value in (
+                (Context, 'update_start_date_bookmark',
+                 Mock(return_value=datetime(2018,12,12,1,2,3, tzinfo=pytz.UTC))),
+                (Context, 'retrieve_timezone', Mock(return_value=self.tzname)),
+                (Context, 'bookmark', Mock()),
+                (Context, 'set_bookmark', Mock()),
+                (Context, 'is_selected', Mock()),
+                (IssuesPaginator, 'pages', Mock(return_value=[])),
+                (Context, 'client', Mock())):
+            patcher = patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def test_issues_local_timezone_in_request(self):
         issues = Issues('issues', ['pk_fields'], "INCREMENTAL")
