@@ -415,7 +415,9 @@ class Users(Stream):
                                params={"groupname": group,
                                        "maxResults": 1,
                                        "includeInactiveUsers": True})
-            except JiraNotFoundError:
+            except JiraNotFoundError as exc:
+                if getattr(client, "is_scoped_token", False) is True:
+                    LOGGER.warning("Group '%s' was not found or is inaccessible: %s", group, exc)
                 continue
 
     def sync(self):
@@ -453,8 +455,11 @@ class Users(Stream):
                             unique_users.append(user)
                     if unique_users:
                         self.write_page(unique_users)
-            except JiraNotFoundError:
-                LOGGER.info("Could not find group \"%s\", skipping", group)
+            except JiraNotFoundError as exc:
+                if getattr(Context.client, "is_scoped_token", False) is True:
+                    LOGGER.warning("Group '%s' was not found or is inaccessible: %s", group, exc)
+                else:
+                    LOGGER.info("Could not find group \"%s\", skipping", group)
 
 
 class Issues(Stream):

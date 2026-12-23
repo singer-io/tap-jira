@@ -2,6 +2,8 @@ from datetime import datetime, timedelta
 import time
 import threading
 import re
+from urllib.parse import urlsplit
+from uuid import UUID
 from requests.exceptions import (HTTPError, Timeout)
 from requests.auth import HTTPBasicAuth
 import requests
@@ -22,6 +24,18 @@ LOGGER = singer.get_logger()
 
 # timeout requests after 300 seconds
 REQUEST_TIMEOUT = 300
+
+SCOPED_TOKEN_SCOPES = {
+    "test": "read:jira-user",
+    "users": ("manage:jira-configuration or all of read:group:jira, "
+              "read:user:jira, read:avatar:jira"),
+    "groups": "read:jira-user",
+    "group_users": ("manage:jira-configuration or all of read:group:jira, "
+                    "read:user:jira, read:avatar:jira"),
+    "roles": ("manage:jira-configuration or all of read:user:jira, read:group:jira, "
+              "read:project-role:jira, read:project:jira, read:avatar:jira, "
+              "read:project-category:jira"),
+}
 
 class JiraError(Exception):
     def __init__(self, message=None, response=None):
@@ -135,10 +149,12 @@ def check_status(response):
     except Exception: # pylint: disable=broad-except
         response_json = {}
     if response.status_code != 200:
+        default_message = ERROR_CODE_EXCEPTION_MAPPING.get(
+            response.status_code, {}).get("message", "Unknown Error")
+        errors = response_json.get("errorMessages") if isinstance(response_json, dict) else None
+        error_message = errors[0] if isinstance(errors, list) and errors else default_message
         message = "HTTP-error-code: {}, Error: {}".format(
-            response.status_code,
-            response_json.get("errorMessages", [ERROR_CODE_EXCEPTION_MAPPING.get(
-                response.status_code, {}).get("message", "Unknown Error")])[0]
+            response.status_code, error_message
         )
         exc = ERROR_CODE_EXCEPTION_MAPPING.get(
             response.status_code, {}).get("raise_exception", JiraError)
@@ -156,14 +172,60 @@ def get_request_timeout(config):
         request_timeout = REQUEST_TIMEOUT
     return request_timeout
 
+def _anonymous_auth(request):
+    # Prevent requests from attaching ambient .netrc credentials.
+    return request
+
+
+def scoped_cloud_id(config, timeout):
+    cloud_id = config.get("cloud_id")
+    if not cloud_id:
+        site_url = config.get("base_url", "")
+        parsed = urlsplit(site_url)
+        if (parsed.scheme != "https"
+                or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.atlassian\.net",
+                                    parsed.netloc, re.IGNORECASE)
+                or parsed.path not in ("", "/") or parsed.query or parsed.fragment):
+            raise ValueError("For scoped tokens, provide a cloud_id or an HTTPS "
+                             "Atlassian site URL such as https://example.atlassian.net.")
+        url = "https://{}/_edge/tenant_info".format(parsed.netloc)
+        LOGGER.info("Resolving Jira cloud ID from %s", url)
+        try:
+            response = requests.get(url, timeout=timeout, allow_redirects=False, auth=_anonymous_auth)
+        except requests.RequestException as exc:
+            raise ValueError("Cloud ID lookup failed. Check the site URL or provide "
+                             "cloud_id directly.") from exc
+        if response.status_code != 200:
+            raise ValueError("Cloud ID lookup failed with HTTP {}. Check the site URL "
+                             "or provide cloud_id directly.".format(response.status_code))
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise ValueError("Cloud ID lookup returned invalid JSON. Check the site URL "
+                             "or provide cloud_id directly.") from exc
+        cloud_id = data.get("cloudId") if isinstance(data, dict) else None
+    try:
+        if not isinstance(cloud_id, str) or str(UUID(cloud_id)) != cloud_id.lower():
+            raise ValueError
+    except (ValueError, AttributeError) as exc:
+        raise ValueError("cloud_id must be the Jira site's Cloud ID UUID, not the "
+                         "organization ID.") from exc
+    return cloud_id.lower()
+
+
 class Client():
     def __init__(self, config):
-        self.is_cloud = 'oauth_client_id' in config.keys()
+        auth_type = config.get("auth_type")
+        if auth_type not in (None, "api_token", "service_account_token"):
+            raise ValueError("Unsupported Jira auth_type: {}".format(auth_type))
+        self.is_scoped_token = auth_type == "service_account_token"
+        self.is_cloud = not self.is_scoped_token and 'oauth_client_id' in config.keys()
         self.session = requests.Session()
         self.next_request_at = datetime.now()
         self.user_agent = config.get("user_agent")
         self.login_timer = None
         self.timeout = get_request_timeout(config)
+        self.scoped_myself_accessible = True
 
         # Assign False for cloud Jira instance
         self.is_on_prem_instance = False
@@ -185,9 +247,20 @@ class Client():
             self.test_credentials_are_authorized()
         else:
             LOGGER.info("Using Basic Auth API authentication")
-            self.base_url = config.get("base_url")
+            if self.is_scoped_token:
+                cloud_id = scoped_cloud_id(config, self.timeout)
+                self.base_url = "https://api.atlassian.com/ex/jira/{}".format(cloud_id)
+            else:
+                self.base_url = config.get("base_url")
             self.auth = HTTPBasicAuth(config.get("username"), config.get("password"))
-            self.test_basic_credentials_are_authorized()
+            try:
+                self.test_basic_credentials_are_authorized()
+            except JiraNotFoundError as exc:
+                if not self.is_scoped_token:
+                    raise
+                raise JiraNotFoundError(
+                    "{} Check that cloud_id is the Jira site Cloud ID, not the organization ID, "
+                    "and that the account can access Jira.".format(exc), exc.response) from exc
 
     def url(self, path):
         if self.is_cloud:
@@ -230,6 +303,8 @@ class Client():
                                        auth=self.auth,
                                        headers=self._headers(headers),
                                        **kwargs)
+        if self.is_scoped_token:
+            return self.session.send(request.prepare(), timeout=self.timeout, allow_redirects=False)
         return self.session.send(request.prepare(), timeout=self.timeout)
 
     @backoff.on_exception(backoff.constant,
@@ -247,7 +322,20 @@ class Client():
             timer.tags["http_method"] = response.request.method
             timer.tags["tap_stream_id"] = tap_stream_id
             timer.tags["endpoint"] = response.url
-        check_status(response)
+        try:
+            check_status(response)
+        except (JiraUnauthorizedError, JiraForbiddenError, JiraNotFoundError) as exc:
+            if not self.is_scoped_token:
+                raise
+            path = args[1] if len(args) > 1 else kwargs.get("path")
+            if path == "/rest/api/2/serverInfo":
+                raise
+            scope = (SCOPED_TOKEN_SCOPES["test"] if path == "/rest/api/2/myself"
+                     else SCOPED_TOKEN_SCOPES.get(tap_stream_id, "read:jira-work"))
+            raise type(exc)(
+                "{} For stream '{}', check the required token scopes: {}; also check the account's "
+                "Jira permissions; recreate the token if its scopes are missing.".format(
+                    exc, tap_stream_id, scope), exc.response) from exc
         return response.json()
 
     # backoff for Timeout error is already included in "Exception"
@@ -291,7 +379,28 @@ class Client():
         # Make a call to myself endpoint for verify creds
         # Here, we are retrieving serverInfo for the Jira instance by which credentials will also be verified.
         # Assign True value to is_on_prem_instance property for on-prem Jira instance
-        self.request("test","GET","/rest/api/2/myself")
+        try:
+            self.request("test","GET","/rest/api/2/myself")
+        except (JiraUnauthorizedError, JiraForbiddenError) as exc:
+            if not self.is_scoped_token:
+                raise
+            probes = (
+                ("worklogs", "/rest/api/2/worklog/updated",
+                 {"since": int(datetime.now().timestamp() * 1000)}),
+                ("roles", "/rest/api/2/role", {}),
+                ("groups", "/rest/api/2/group/bulk", {"maxResults": 1}),
+            )
+            for stream, path, params in probes:
+                try:
+                    self.request(stream, "GET", path, params=params)
+                    break
+                except (JiraUnauthorizedError, JiraForbiddenError):
+                    continue
+            else:
+                raise exc
+            self.scoped_myself_accessible = False
+            LOGGER.warning("Cannot access /myself; issues and their child streams will be "
+                           "excluded because the Jira timezone is unavailable. %s", exc)
         self.is_on_prem_instance = self.request("users","GET","/rest/api/2/serverInfo").get('deploymentType') == "Server"
 
 class Paginator():
