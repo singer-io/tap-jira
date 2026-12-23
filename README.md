@@ -70,6 +70,69 @@ This tap:
    can be found. For example, it might look like:
    `https://mycompany.atlassian.net`.
 
+   ### Scoped API tokens (Jira Cloud)
+
+   Scoped tokens, including service account tokens, use Atlassian's API
+   gateway. Set `auth_type` to `service_account_token` for either a personal
+   or service account token. In the connection form, select **Scoped API
+   token** as the authentication type and enter the account email and token:
+
+   ```json
+   {
+     "auth_type": "service_account_token",
+     "username": "<account-email>",
+     "password": "<scoped-api-token>",
+     "base_url": "https://your-site.atlassian.net",
+     "start_date": "2017-12-04T19:19:32Z",
+     "user_agent": "<user-agent>"
+   }
+   ```
+
+   Alternatively, specify `cloud_id` instead of `base_url`. The cloud ID is
+   the **site** ID, not the organization ID. With `base_url`, the tap looks
+   it up anonymously at `/_edge/tenant_info`; only HTTPS
+   `*.atlassian.net` site URLs are accepted. For custom domains or if lookup
+   fails, supply the cloud ID directly. See Atlassian's
+   [cloud ID instructions](https://support.atlassian.com/jira/kb/retrieve-my-atlassian-sites-cloud-id/).
+   Requests use HTTPS Basic authentication at
+   `https://api.atlassian.com/ex/jira/<cloud_id>`. Do not put credentials in
+   the URL.
+
+   Create a token with the following scopes for the streams you need:
+
+   | Streams or endpoint | Required scopes |
+   | --- | --- |
+   | Connection check and issue timezone (`/myself`) | `read:jira-user` |
+   | `projects`, `versions`, `components`, `project_types`, `project_categories`, `resolutions`, `issues`, `issue_comments`, `issue_transitions`, `changelogs`, `worklogs` | `read:jira-work` |
+   | `groups` | `read:jira-user` |
+   | `users`, `group_users` | All of `read:group:jira`, `read:user:jira`, `read:avatar:jira` |
+   | `roles` | All of `read:user:jira`, `read:group:jira`, `read:project-role:jira`, `read:project:jira`, `read:avatar:jira`, `read:project-category:jira` |
+
+   The last two rows use Atlassian's granular read-only alternatives.
+   `manage:jira-configuration` is the documented classic alternative for both,
+   but also grants management capabilities. The `group_users` stream depends on
+   `groups`; issue and project child streams depend on their respective parents.
+   The account also needs Jira access and appropriate project permissions;
+   group access requires Browse users and groups or the applicable Jira admin
+   permission, and roles require Administer Jira. Scopes cannot exceed the
+   account's permissions. Atlassian documents these requirements for
+   [groups](https://developer.atlassian.com/cloud/jira/platform/rest/v2/api-group-groups/),
+   [roles](https://developer.atlassian.com/cloud/jira/platform/rest/v2/api-group-project-roles/),
+   and [scopes](https://developer.atlassian.com/cloud/jira/platform/scopes-for-oauth-2-3LO-and-forge-apps/).
+
+   Scope availability for scoped API tokens and complete stream coverage should
+   be verified in your Atlassian organization. Token scopes cannot be changed
+   after creation; create a new token to add them. Atlassian may return 401,
+   403, or 404 for missing permissions or scopes; these responses do not
+   identify which scope is missing, so the tap reports the applicable scope
+   choices and permissions to check. A 403 during discovery
+   excludes the affected stream (and dependent children) with a warning;
+   other streams can still sync. A 403 during sync may skip the affected
+   stream or project with a warning. A missing group may also return 404;
+   scoped-token group lookups warn that the group may be inaccessible.
+   A 401 fails the request. A successful
+   connection check does not guarantee access to every stream.
+
    The `groups` specifies groups for users stream. It is an optional parameter. Default value is `["jira-administrators", "jira-software-users", "jira-core-users", "jira-users", "users"]`.
    The users stream emits each user only once per sync across all configured groups,
    using the catalog primary key (`accountId` on Jira Cloud or `key` on on-prem Jira

@@ -22,10 +22,13 @@ REQUIRED_CONFIG_KEYS_HOSTED = ["start_date",
                                "password",
                                "base_url",
                                "user_agent"]
+REQUIRED_CONFIG_KEYS_SCOPED = ["start_date", "username", "password", "user_agent"]
 
 
 def get_args():
     unchecked_args = utils.parse_args([])
+    if unchecked_args.config.get("auth_type") == "service_account_token":
+        return utils.parse_args(REQUIRED_CONFIG_KEYS_SCOPED)
     if 'username' in unchecked_args.config.keys():
         return utils.parse_args(REQUIRED_CONFIG_KEYS_HOSTED)
 
