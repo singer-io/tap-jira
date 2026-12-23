@@ -102,7 +102,7 @@ This tap:
 
    | Streams or endpoint | Required scopes |
    | --- | --- |
-   | Connection check and issue timezone (`/myself`) | `read:jira-user` |
+   | Issue timezone and preferred connection check (`/myself`) | `read:jira-user` |
    | `projects`, `versions`, `components`, `project_types`, `project_categories`, `resolutions`, `issues`, `issue_comments`, `issue_transitions`, `changelogs`, `worklogs` | `read:jira-work` |
    | `groups` | `read:jira-user` |
    | `users`, `group_users` | All of `read:group:jira`, `read:user:jira`, `read:avatar:jira` |
@@ -125,13 +125,16 @@ This tap:
    after creation; create a new token to add them. Atlassian may return 401,
    403, or 404 for missing permissions or scopes; these responses do not
    identify which scope is missing, so the tap reports the applicable scope
-   choices and permissions to check. A 403 during discovery
+   choices and permissions to check. A scoped-token 401 or a 403 during discovery
    excludes the affected stream (and dependent children) with a warning;
    other streams can still sync. A 403 during sync may skip the affected
    stream or project with a warning. A missing group may also return 404;
    scoped-token group lookups warn that the group may be inaccessible.
-   A 401 fails the request. A successful
-   connection check does not guarantee access to every stream.
+   If `/myself` is inaccessible, the tap checks access to another endpoint
+   and excludes issues and their children because their timezone is unknown.
+   If no alternative endpoint can be accessed, the connection check fails.
+   A 401 during sync still fails the request; rediscover after changing scopes.
+   A successful connection check does not guarantee access to every stream.
 
    The `groups` specifies groups for users stream. It is an optional parameter. Default value is `["jira-administrators", "jira-software-users", "jira-core-users", "jira-users", "users"]`.
    The users stream emits each user only once per sync across all configured groups,

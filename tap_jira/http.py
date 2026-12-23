@@ -225,6 +225,7 @@ class Client():
         self.user_agent = config.get("user_agent")
         self.login_timer = None
         self.timeout = get_request_timeout(config)
+        self.scoped_myself_accessible = True
 
         # Assign False for cloud Jira instance
         self.is_on_prem_instance = False
@@ -378,7 +379,28 @@ class Client():
         # Make a call to myself endpoint for verify creds
         # Here, we are retrieving serverInfo for the Jira instance by which credentials will also be verified.
         # Assign True value to is_on_prem_instance property for on-prem Jira instance
-        self.request("test","GET","/rest/api/2/myself")
+        try:
+            self.request("test","GET","/rest/api/2/myself")
+        except (JiraUnauthorizedError, JiraForbiddenError) as exc:
+            if not self.is_scoped_token:
+                raise
+            probes = (
+                ("worklogs", "/rest/api/2/worklog/updated",
+                 {"since": int(datetime.now().timestamp() * 1000)}),
+                ("roles", "/rest/api/2/role", {}),
+                ("groups", "/rest/api/2/group/bulk", {"maxResults": 1}),
+            )
+            for stream, path, params in probes:
+                try:
+                    self.request(stream, "GET", path, params=params)
+                    break
+                except (JiraUnauthorizedError, JiraForbiddenError):
+                    continue
+            else:
+                raise exc
+            self.scoped_myself_accessible = False
+            LOGGER.warning("Cannot access /myself; issues and their child streams will be "
+                           "excluded because the Jira timezone is unavailable. %s", exc)
         self.is_on_prem_instance = self.request("users","GET","/rest/api/2/serverInfo").get('deploymentType') == "Server"
 
 class Paginator():
