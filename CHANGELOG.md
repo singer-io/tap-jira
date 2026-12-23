@@ -1,5 +1,9 @@
 # Changelog
 
+## [v2.11.0]
+  * Add support for Atlassian scoped API tokens, including service account tokens, via the Jira Cloud gateway. [#144](https://github.com/singer-io/tap-jira/pull/144)
+  * Document required scopes and provide scope and permission hints for inaccessible resources.
+
 ## [v2.10.1]
   * Fix sync failures for streams excluded from the catalog. SCHEMA messages are now emitted only for streams present in the catalog, including when discovery excludes 403-forbidden or cloud-only streams on on-prem instances. [#143](https://github.com/singer-io/tap-jira/pull/143)
 
