@@ -60,10 +60,23 @@ class TestScopedTokens(unittest.TestCase):
         self.assertNotIn("Authorization", prepared.headers)
 
     @mock.patch("tap_jira.http.requests.get")
+    @mock.patch("tap_jira.http.requests.Session.send")
+    def test_lookup_accepts_site_without_scheme(self, send, get):
+        get.return_value = response(body={"cloudId": CLOUD_ID})
+        send.side_effect = [response(), response(body={"deploymentType": "Cloud"})]
+        config = dict(CONFIG, base_url="example.atlassian.net")
+        del config["cloud_id"]
+        client = Client(config)
+        self.assertEqual(client.base_url, "https://api.atlassian.com/ex/jira/" + CLOUD_ID)
+        self.assertEqual(get.call_args.args[0], "https://example.atlassian.net/_edge/tenant_info")
+
+    @mock.patch("tap_jira.http.requests.get")
     def test_rejects_untrusted_sites_before_lookup(self, get):
         for site in ("http://example.atlassian.net", "https://evil.com",
                      "https://example.atlassian.net.evil.com", "https://example.atlassian.net:443",
-                     "https://user@example.atlassian.net", "https://example.atlassian.net/path"):
+                     "https://user@example.atlassian.net", "https://example.atlassian.net/path",
+                     "ftp://example.atlassian.net", "evil.com", "user@example.atlassian.net",
+                     "example.atlassian.net/path"):
             config = dict(CONFIG, base_url=site)
             del config["cloud_id"]
             with self.subTest(site=site), self.assertRaisesRegex(ValueError, "site URL"):

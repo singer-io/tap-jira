@@ -181,6 +181,8 @@ def scoped_cloud_id(config, timeout):
     cloud_id = config.get("cloud_id")
     if not cloud_id:
         site_url = config.get("base_url", "")
+        if "://" not in site_url:
+            site_url = "https://" + site_url
         parsed = urlsplit(site_url)
         if (parsed.scheme != "https"
                 or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.atlassian\.net",
