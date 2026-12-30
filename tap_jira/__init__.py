@@ -7,7 +7,7 @@ from singer import metadata
 from singer.catalog import Catalog, CatalogEntry, Schema
 from . import streams as streams_
 from .context import Context
-from .http import Client, JiraForbiddenError
+from .http import Client, JiraForbiddenError, JiraUnauthorizedError
 
 LOGGER = singer.get_logger()
 REQUIRED_CONFIG_KEYS_CLOUD = ["start_date",
@@ -22,10 +22,13 @@ REQUIRED_CONFIG_KEYS_HOSTED = ["start_date",
                                "password",
                                "base_url",
                                "user_agent"]
+REQUIRED_CONFIG_KEYS_SCOPED = ["start_date", "username", "password", "user_agent"]
 
 
 def get_args():
     unchecked_args = utils.parse_args([])
+    if unchecked_args.config.get("auth_type") == "service_account_token":
+        return utils.parse_args(REQUIRED_CONFIG_KEYS_SCOPED)
     if 'username' in unchecked_args.config.keys():
         return utils.parse_args(REQUIRED_CONFIG_KEYS_HOSTED)
 
@@ -80,7 +83,22 @@ def _apply_access_checks(client, schemas, field_metadata):
         # ALL_STREAMS lists parents first; pruning drops these children below
         if stream.parent_tap_stream_id in inaccessible_streams:
             continue
-        if not stream.check_access(client):
+        if (stream.tap_stream_id == "issues"
+                and getattr(client, "is_scoped_token", False) is True
+                and getattr(client, "scoped_myself_accessible", True) is False):
+            LOGGER.warning("Unauthorized Stream: issues, excluding from catalog because "
+                           "/myself is inaccessible; check read:jira-user and Jira permissions.")
+            inaccessible_streams.append(stream.tap_stream_id)
+            continue
+        try:
+            accessible = stream.check_access(client)
+        except JiraUnauthorizedError as exc:
+            if getattr(client, "is_scoped_token", False) is not True:
+                raise
+            LOGGER.warning("Unauthorized Stream: %s, excluding from catalog. "
+                           "HTTP-Error-Message:'%s'", stream.tap_stream_id, exc)
+            accessible = False
+        if not accessible:
             inaccessible_streams.append(stream.tap_stream_id)
 
     for stream_name in inaccessible_streams:
@@ -170,12 +188,20 @@ def output_schema(stream):
 
 def sync():
     streams_.validate_dependencies()
+    skip_issue_streams = (getattr(Context.client, "is_scoped_token", False) is True
+                          and getattr(Context.client, "scoped_myself_accessible", True) is False)
+    issue_streams = {"issues", "issue_comments", "changelogs", "issue_transitions"}
+    if skip_issue_streams:
+        LOGGER.warning("Skipping issues and their child streams because /myself is inaccessible; "
+                       "check read:jira-user and Jira permissions.")
 
     # two loops through streams are necessary so that the schema is output
     # BEFORE syncing any streams. Otherwise, the first stream might generate
     # data for the second stream, but the second stream hasn't output its
     # schema yet
     for stream in streams_.ALL_STREAMS:
+        if skip_issue_streams and stream.tap_stream_id in issue_streams:
+            continue
         catalog_entry = Context.get_catalog_entry(stream.tap_stream_id)
         # The target rejects a SCHEMA message for a stream that is not in its catalog
         if catalog_entry is None:
@@ -189,6 +215,8 @@ def sync():
         output_schema(stream)
 
     for stream in streams_.ALL_STREAMS:
+        if skip_issue_streams and stream.tap_stream_id in issue_streams:
+            continue
         if not Context.is_selected(stream.tap_stream_id):
             continue
 

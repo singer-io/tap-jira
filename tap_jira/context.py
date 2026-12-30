@@ -60,6 +60,8 @@ class Context():
 
     @classmethod
     def retrieve_timezone(cls):
+        if getattr(cls.client, "is_scoped_token", False) is True:
+            return cls.client.request("test", "GET", "/rest/api/2/myself")["timeZone"]
         response = cls.client.send("GET", "/rest/api/2/myself")
         check_status(response)
         return response.json()["timeZone"]
